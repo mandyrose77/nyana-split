@@ -1,0 +1,1146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nyana Split</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            border: 3px solid #e94560;
+            border-radius: 8px;
+            box-shadow: 0 0 30px rgba(233, 69, 96, 0.3);
+        }
+    </style>
+</head>
+<body>
+<canvas id="gameCanvas" width="800" height="600"></canvas>
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// ==================== GAME STATE ====================
+const GameState = { MENU: 0, PLAYING: 1, WAVE_INTRO: 2, GAME_OVER: 3 };
+let state = GameState.MENU;
+let score = 0;
+let lives = 3;
+let wave = 1;
+let waveIntroTimer = 0;
+let lastNyanScore = 0;
+const NYAN_THRESHOLD = 2000;
+let wizardLevel = 0;
+
+const wizardRanks = [
+    { title: 'Monkey', power: '' },
+    { title: 'Apprentice', power: 'Wizard Hat' },
+    { title: 'Adept', power: 'Staff of Power' },
+    { title: 'Conjurer', power: 'Magic Dust' },
+    { title: 'Enchanter', power: 'Wizard Robe' },
+    { title: 'Archmage', power: 'Mystic Aura' },
+    { title: 'Grand Sorcerer', power: 'Golden Orbs' }
+];
+
+// ==================== INPUT ====================
+const keys = {};
+window.addEventListener('keydown', e => {
+    keys[e.key] = true;
+    if (e.key === ' ' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.preventDefault();
+    if (state === GameState.MENU && e.key === 'Enter') startGame();
+    if (state === GameState.GAME_OVER && e.key === 'Enter') resetGame();
+});
+window.addEventListener('keyup', e => { keys[e.key] = false; });
+
+// ==================== PLAYER (MONKEY) ====================
+const monkey = {
+    x: 400, y: 540, width: 50, height: 50, speed: 5, shootCooldown: 0
+};
+
+function drawMonkey(m) {
+    const cx = m.x, cy = m.y;
+    // Body
+    ctx.fillStyle = '#8B5E3C';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 22, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Belly
+    ctx.fillStyle = '#D2A679';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 4, 14, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Face
+    ctx.fillStyle = '#D2A679';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 20, 16, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Ears
+    ctx.fillStyle = '#8B5E3C';
+    ctx.beginPath();
+    ctx.arc(cx - 18, cy - 22, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx + 18, cy - 22, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#D2A679';
+    ctx.beginPath();
+    ctx.arc(cx - 18, cy - 22, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx + 18, cy - 22, 5, 0, Math.PI * 2);
+    ctx.fill();
+    // Eyes
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.ellipse(cx - 6, cy - 23, 5, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx + 6, cy - 23, 5, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#222';
+    ctx.beginPath();
+    ctx.arc(cx - 5, cy - 22, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx + 7, cy - 22, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Mouth smile
+    ctx.strokeStyle = '#5C3A1E';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 15, 6, 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.stroke();
+    // Nose
+    ctx.fillStyle = '#5C3A1E';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 18, 3, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+function drawWizardEffects(m) {
+    if (wizardLevel <= 0) return;
+    const cx = m.x, cy = m.y;
+    const t = Date.now() * 0.001;
+
+    // Level 5+: Glowing aura (drawn behind everything)
+    if (wizardLevel >= 5) {
+        const auraSize = 38 + Math.sin(t * 2) * 4;
+        const auraGrad = ctx.createRadialGradient(cx, cy - 5, 10, cx, cy - 5, auraSize);
+        auraGrad.addColorStop(0, 'rgba(180, 100, 255, 0.25)');
+        auraGrad.addColorStop(0.6, 'rgba(120, 50, 255, 0.1)');
+        auraGrad.addColorStop(1, 'rgba(80, 0, 200, 0)');
+        ctx.fillStyle = auraGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 5, auraSize, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Level 4+: Wizard robe/cape
+    if (wizardLevel >= 4) {
+        ctx.fillStyle = '#5B2C8E';
+        ctx.beginPath();
+        ctx.moveTo(cx - 18, cy + 2);
+        ctx.quadraticCurveTo(cx - 28, cy + 20, cx - 22, cy + 30);
+        ctx.lineTo(cx + 22, cy + 30);
+        ctx.quadraticCurveTo(cx + 28, cy + 20, cx + 18, cy + 2);
+        ctx.closePath();
+        ctx.fill();
+        // Robe trim
+        ctx.strokeStyle = '#9B59B6';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - 22, cy + 30);
+        ctx.lineTo(cx + 22, cy + 30);
+        ctx.stroke();
+        // Robe stars
+        ctx.fillStyle = '#E8D44D';
+        ctx.font = '7px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('\u2726', cx - 8, cy + 18);
+        ctx.fillText('\u2726', cx + 8, cy + 22);
+    }
+
+    // Level 1+: Wizard hat
+    if (wizardLevel >= 1) {
+        ctx.fillStyle = '#5B2C8E';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 52);
+        ctx.lineTo(cx - 16, cy - 28);
+        ctx.lineTo(cx + 16, cy - 28);
+        ctx.closePath();
+        ctx.fill();
+        // Hat brim
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - 28, 20, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Hat band
+        ctx.fillStyle = '#9B59B6';
+        ctx.fillRect(cx - 12, cy - 33, 24, 4);
+        // Star on hat
+        ctx.fillStyle = '#FFD700';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('\u2605', cx, cy - 38);
+    }
+
+    // Level 2+: Staff
+    if (wizardLevel >= 2) {
+        const staffX = cx + 28;
+        const staffTopY = cy - 30;
+        const staffBotY = cy + 20;
+        // Staff pole
+        ctx.strokeStyle = '#8B4513';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(staffX, staffTopY);
+        ctx.lineTo(staffX, staffBotY);
+        ctx.stroke();
+        // Staff orb glow
+        const orbGlow = ctx.createRadialGradient(staffX, staffTopY - 4, 2, staffX, staffTopY - 4, 10);
+        orbGlow.addColorStop(0, 'rgba(0, 200, 255, 0.6)');
+        orbGlow.addColorStop(1, 'rgba(0, 100, 255, 0)');
+        ctx.fillStyle = orbGlow;
+        ctx.beginPath();
+        ctx.arc(staffX, staffTopY - 4, 10, 0, Math.PI * 2);
+        ctx.fill();
+        // Staff orb
+        ctx.fillStyle = '#00DDFF';
+        ctx.beginPath();
+        ctx.arc(staffX, staffTopY - 4, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.beginPath();
+        ctx.arc(staffX - 1.5, staffTopY - 6, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Level 3+: Magic dust particles
+    if (wizardLevel >= 3) {
+        for (let i = 0; i < 8; i++) {
+            const angle = t * 1.5 + (i / 8) * Math.PI * 2;
+            const radius = 28 + Math.sin(t * 3 + i) * 8;
+            const px = cx + Math.cos(angle) * radius;
+            const py = cy - 5 + Math.sin(angle * 1.3) * 18;
+            const sparkleSize = 1.5 + Math.sin(t * 5 + i * 2) * 1;
+            const alpha = 0.5 + Math.sin(t * 4 + i * 1.5) * 0.3;
+            ctx.globalAlpha = alpha;
+            const colors = ['#FFD700', '#FF69B4', '#00FFFF', '#FF6600', '#AADDFF', '#FFAAFF', '#88FF88', '#FFFF44'];
+            ctx.fillStyle = colors[i];
+            ctx.beginPath();
+            ctx.arc(px, py, sparkleSize, 0, Math.PI * 2);
+            ctx.fill();
+            // Tiny cross sparkle
+            ctx.strokeStyle = colors[i];
+            ctx.lineWidth = 0.5;
+            ctx.beginPath();
+            ctx.moveTo(px - 3, py);
+            ctx.lineTo(px + 3, py);
+            ctx.moveTo(px, py - 3);
+            ctx.lineTo(px, py + 3);
+            ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    // Level 6+: Golden orbs orbiting
+    if (wizardLevel >= 6) {
+        for (let i = 0; i < 3; i++) {
+            const orbAngle = t * 2 + (i / 3) * Math.PI * 2;
+            const orbRadius = 35;
+            const ox = cx + Math.cos(orbAngle) * orbRadius;
+            const oy = cy - 5 + Math.sin(orbAngle) * 12;
+            // Orb glow
+            const glow = ctx.createRadialGradient(ox, oy, 1, ox, oy, 8);
+            glow.addColorStop(0, 'rgba(255, 215, 0, 0.7)');
+            glow.addColorStop(1, 'rgba(255, 170, 0, 0)');
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(ox, oy, 8, 0, Math.PI * 2);
+            ctx.fill();
+            // Orb
+            ctx.fillStyle = '#FFD700';
+            ctx.beginPath();
+            ctx.arc(ox, oy, 4, 0, Math.PI * 2);
+            ctx.fill();
+            // Orb highlight
+            ctx.fillStyle = 'rgba(255,255,255,0.5)';
+            ctx.beginPath();
+            ctx.arc(ox - 1, oy - 1, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+}
+
+function updateMonkey() {
+    if (keys['ArrowLeft'] || keys['a']) monkey.x -= monkey.speed;
+    if (keys['ArrowRight'] || keys['d']) monkey.x += monkey.speed;
+    monkey.x = Math.max(25, Math.min(canvas.width - 25, monkey.x));
+    if (monkey.shootCooldown > 0) monkey.shootCooldown--;
+    if ((keys[' '] || keys['ArrowUp']) && monkey.shootCooldown <= 0) {
+        bananas.push({ x: monkey.x, y: monkey.y - 30, vy: -8, rotation: 0 });
+        monkey.shootCooldown = 15;
+    }
+}
+
+// ==================== BANANAS ====================
+let bananas = [];
+
+function drawBanana(b) {
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.rotation);
+    // Banana body
+    ctx.fillStyle = '#FFE135';
+    ctx.beginPath();
+    ctx.moveTo(0, -12);
+    ctx.quadraticCurveTo(14, -8, 10, 8);
+    ctx.quadraticCurveTo(4, 14, -2, 10);
+    ctx.quadraticCurveTo(-8, 4, -6, -6);
+    ctx.quadraticCurveTo(-4, -12, 0, -12);
+    ctx.fill();
+    ctx.strokeStyle = '#C8A800';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // Banana tip
+    ctx.fillStyle = '#8B6914';
+    ctx.beginPath();
+    ctx.ellipse(0, -11, 2, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+}
+
+function updateBananas() {
+    for (let i = bananas.length - 1; i >= 0; i--) {
+        bananas[i].y += bananas[i].vy;
+        bananas[i].rotation += 0.15;
+        if (bananas[i].y < -20) bananas.splice(i, 1);
+    }
+}
+
+// ==================== CROCODILES ====================
+let crocs = [];
+let crocDirection = 1;
+let crocDropAmount = 0;
+let crocMoveTimer = 0;
+let crocMoveInterval = 30;
+let crocSnaps = [];
+
+const crocTypes = {
+    green:   { color: '#4CAF50', eyeColor: '#fff', hits: 1, points: 100, snapRate: 0.002, label: 'Green' },
+    orange:  { color: '#FF9800', eyeColor: '#fff', hits: 1, points: 150, snapRate: 0.005, label: 'Orange' },
+    armored: { color: '#607D8B', eyeColor: '#FFD700', hits: 2, points: 250, snapRate: 0.004, label: 'Armored' },
+    gold:    { color: '#FFD700', eyeColor: '#FF0000', hits: 2, points: 400, snapRate: 0.008, label: 'Gold' }
+};
+
+function spawnWave(waveNum) {
+    crocs = [];
+    crocDirection = 1;
+    crocMoveTimer = 0;
+    crocSnaps = [];
+    let rows, cols, types;
+    if (waveNum <= 2) {
+        rows = 3; cols = 8; types = ['green'];
+        crocMoveInterval = 30;
+    } else if (waveNum <= 4) {
+        rows = 4; cols = 8; types = ['green', 'orange'];
+        crocMoveInterval = 26;
+    } else if (waveNum <= 6) {
+        rows = 4; cols = 9; types = ['orange', 'armored'];
+        crocMoveInterval = 22;
+    } else {
+        rows = 5; cols = 9; types = ['orange', 'armored', 'gold'];
+        crocMoveInterval = 18;
+    }
+    for (let r = 0; r < rows; r++) {
+        const typeKey = types[Math.min(r, types.length - 1)];
+        const type = crocTypes[typeKey];
+        for (let c = 0; c < cols; c++) {
+            crocs.push({
+                x: 80 + c * 72,
+                y: 60 + r * 52,
+                width: 48,
+                height: 32,
+                type: typeKey,
+                hp: type.hits,
+                color: type.color,
+                eyeColor: type.eyeColor,
+                points: type.points,
+                snapRate: type.snapRate,
+                mouthOpen: false,
+                mouthTimer: 0,
+                hit: false,
+                hitTimer: 0
+            });
+        }
+    }
+}
+
+function drawCroc(c) {
+    const cx = c.x, cy = c.y;
+    const flash = c.hit && c.hitTimer % 4 < 2;
+    // Body
+    ctx.fillStyle = flash ? '#fff' : c.color;
+    ctx.beginPath();
+    ctx.roundRect(cx - 24, cy - 10, 48, 24, 6);
+    ctx.fill();
+    // Snout
+    ctx.beginPath();
+    ctx.roundRect(cx + 16, cy - 7, 16, 18, [0, 6, 6, 0]);
+    ctx.fill();
+    // Armored helmet
+    if (c.type === 'armored' || (c.type === 'gold' && c.hp > 1)) {
+        ctx.fillStyle = c.type === 'gold' ? '#B8860B' : '#455A64';
+        ctx.beginPath();
+        ctx.roundRect(cx - 22, cy - 16, 38, 12, [6, 6, 0, 0]);
+        ctx.fill();
+        ctx.fillStyle = '#90A4AE';
+        ctx.beginPath();
+        ctx.arc(cx - 3, cy - 12, 3, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    // Eyes
+    ctx.fillStyle = c.eyeColor;
+    ctx.beginPath();
+    ctx.ellipse(cx - 6, cy - 6, 5, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#222';
+    ctx.beginPath();
+    ctx.arc(cx - 4, cy - 5, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Mouth
+    if (c.mouthOpen) {
+        ctx.fillStyle = '#C62828';
+        ctx.beginPath();
+        ctx.roundRect(cx + 18, cy + 2, 14, 8, 2);
+        ctx.fill();
+        // Teeth
+        ctx.fillStyle = '#fff';
+        for (let t = 0; t < 3; t++) {
+            ctx.fillRect(cx + 20 + t * 4, cy + 1, 2, 3);
+        }
+    }
+    // Tail bumps
+    ctx.fillStyle = flash ? '#fff' : c.color;
+    ctx.beginPath();
+    ctx.arc(cx - 26, cy, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx - 32, cy + 2, 3, 0, Math.PI * 2);
+    ctx.fill();
+    // Legs
+    ctx.fillStyle = flash ? '#eee' : shadeColor(c.color, -30);
+    ctx.fillRect(cx - 14, cy + 12, 8, 6);
+    ctx.fillRect(cx + 8, cy + 12, 8, 6);
+}
+
+function shadeColor(color, amount) {
+    let r = parseInt(color.slice(1, 3), 16) + amount;
+    let g = parseInt(color.slice(3, 5), 16) + amount;
+    let b = parseInt(color.slice(5, 7), 16) + amount;
+    r = Math.max(0, Math.min(255, r));
+    g = Math.max(0, Math.min(255, g));
+    b = Math.max(0, Math.min(255, b));
+    return `rgb(${r},${g},${b})`;
+}
+
+function updateCrocs() {
+    // Move crocs
+    crocMoveTimer++;
+    if (crocMoveTimer >= crocMoveInterval) {
+        crocMoveTimer = 0;
+        let edgeHit = false;
+        for (const c of crocs) {
+            c.x += crocDirection * 16;
+            if (c.x > canvas.width - 40 || c.x < 40) edgeHit = true;
+        }
+        if (edgeHit) {
+            crocDirection *= -1;
+            for (const c of crocs) {
+                c.y += 18;
+            }
+        }
+    }
+    // Update mouth timers and snapping
+    for (const c of crocs) {
+        if (c.mouthTimer > 0) {
+            c.mouthTimer--;
+            if (c.mouthTimer <= 0) c.mouthOpen = false;
+        }
+        if (c.hitTimer > 0) c.hitTimer--;
+        if (c.hitTimer <= 0) c.hit = false;
+        // Random poison frog drop
+        if (Math.random() < c.snapRate) {
+            c.mouthOpen = true;
+            c.mouthTimer = 20;
+            const palette = frogPalettes[Math.floor(Math.random() * frogPalettes.length)];
+            crocSnaps.push({
+                x: c.x,
+                y: c.y + 16,
+                vy: 3.5,
+                hopPhase: Math.random() * Math.PI * 2,
+                frogColor: palette.body,
+                spotColor: palette.spots
+            });
+        }
+        // Check if crocs reached the player
+        if (c.y + 20 > monkey.y - 30) {
+            state = GameState.GAME_OVER;
+        }
+    }
+}
+
+// ==================== POISON FROG PROJECTILES ====================
+function drawSnap(s) {
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    const hop = Math.sin(s.hopPhase || 0) * 3;
+    // Body
+    ctx.fillStyle = s.frogColor;
+    ctx.beginPath();
+    ctx.ellipse(0, hop, 8, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Poison spots
+    ctx.fillStyle = s.spotColor;
+    ctx.beginPath();
+    ctx.arc(-3, -2 + hop, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(3, 1 + hop, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 3 + hop, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Eyes (big bulging frog eyes)
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(-4, -6 + hop, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(4, -6 + hop, 4, 0, Math.PI * 2);
+    ctx.fill();
+    // Pupils
+    ctx.fillStyle = '#111';
+    ctx.beginPath();
+    ctx.arc(-4, -5 + hop, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(4, -5 + hop, 2, 0, Math.PI * 2);
+    ctx.fill();
+    // Front legs
+    ctx.strokeStyle = s.frogColor;
+    ctx.lineWidth = 2;
+    const legKick = Math.sin(s.hopPhase || 0) * 4;
+    ctx.beginPath();
+    ctx.moveTo(-6, 3 + hop);
+    ctx.lineTo(-10, 8 + hop - legKick);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(6, 3 + hop);
+    ctx.lineTo(10, 8 + hop - legKick);
+    ctx.stroke();
+    // Back legs
+    ctx.beginPath();
+    ctx.moveTo(-5, 6 + hop);
+    ctx.lineTo(-10, 10 + hop + legKick);
+    ctx.lineTo(-7, 12 + hop + legKick);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(5, 6 + hop);
+    ctx.lineTo(10, 10 + hop + legKick);
+    ctx.lineTo(7, 12 + hop + legKick);
+    ctx.stroke();
+    // Poison drip trail
+    ctx.fillStyle = 'rgba(140, 255, 0, 0.4)';
+    ctx.beginPath();
+    ctx.arc(0, -14, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-2, -20, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+}
+
+const frogPalettes = [
+    { body: '#FF4500', spots: '#FFD700' },  // Red + gold (strawberry)
+    { body: '#1E90FF', spots: '#000' },      // Blue + black (blue dart)
+    { body: '#00DD00', spots: '#000' },       // Green + black (green dart)
+    { body: '#FF69B4', spots: '#FFD700' },   // Pink + gold
+    { body: '#8B00FF', spots: '#FFD700' },   // Purple + gold
+];
+
+function updateSnaps() {
+    for (let i = crocSnaps.length - 1; i >= 0; i--) {
+        crocSnaps[i].y += crocSnaps[i].vy;
+        crocSnaps[i].hopPhase = (crocSnaps[i].hopPhase || 0) + 0.2;
+        if (crocSnaps[i].y > canvas.height + 20) {
+            crocSnaps.splice(i, 1);
+        }
+    }
+}
+
+// ==================== COLLISIONS ====================
+let splats = [];
+
+function checkCollisions() {
+    // Bananas vs crocs
+    for (let bi = bananas.length - 1; bi >= 0; bi--) {
+        const b = bananas[bi];
+        for (let ci = crocs.length - 1; ci >= 0; ci--) {
+            const c = crocs[ci];
+            if (Math.abs(b.x - c.x) < 28 && Math.abs(b.y - c.y) < 22) {
+                bananas.splice(bi, 1);
+                c.hp--;
+                c.hit = true;
+                c.hitTimer = 10;
+                // Splat effect
+                splats.push({ x: c.x, y: c.y, timer: 15, color: '#FFE135' });
+                if (c.hp <= 0) {
+                    score += c.points;
+                    splats.push({ x: c.x, y: c.y, timer: 25, color: c.color });
+                    crocs.splice(ci, 1);
+                }
+                break;
+            }
+        }
+    }
+    // Poison frogs vs monkey
+    for (let si = crocSnaps.length - 1; si >= 0; si--) {
+        const s = crocSnaps[si];
+        if (Math.abs(s.x - monkey.x) < 22 && Math.abs(s.y - monkey.y) < 22) {
+            crocSnaps.splice(si, 1);
+            lives--;
+            splats.push({ x: monkey.x, y: monkey.y, timer: 20, color: '#8CFF00' });
+            if (lives <= 0) {
+                state = GameState.GAME_OVER;
+            }
+        }
+    }
+}
+
+// ==================== SPLAT EFFECTS ====================
+function drawSplats() {
+    for (let i = splats.length - 1; i >= 0; i--) {
+        const s = splats[i];
+        const alpha = s.timer / 25;
+        const size = (25 - s.timer) * 1.5;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = s.color;
+        for (let p = 0; p < 8; p++) {
+            const angle = (p / 8) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.arc(s.x + Math.cos(angle) * size, s.y + Math.sin(angle) * size, 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        s.timer--;
+        if (s.timer <= 0) splats.splice(i, 1);
+    }
+}
+
+// ==================== NYAN CAT EVENT ====================
+let nyanCat = null;
+let nyanTrail = [];
+
+function triggerNyanCat() {
+    nyanCat = {
+        x: -80,
+        y: 80 + Math.random() * 200,
+        speed: 6
+    };
+    nyanTrail = [];
+}
+
+function drawNyanCat() {
+    if (!nyanCat) return;
+    const nx = nyanCat.x, ny = nyanCat.y;
+
+    // Rainbow trail
+    nyanTrail.push({ x: nx - 20, y: ny, alpha: 1 });
+    const rainbowColors = ['#FF0000', '#FF8800', '#FFFF00', '#00FF00', '#0088FF', '#8800FF'];
+    for (let i = nyanTrail.length - 1; i >= 0; i--) {
+        const t = nyanTrail[i];
+        t.alpha -= 0.012;
+        if (t.alpha <= 0) { nyanTrail.splice(i, 1); continue; }
+        ctx.globalAlpha = t.alpha;
+        for (let c = 0; c < 6; c++) {
+            ctx.fillStyle = rainbowColors[c];
+            ctx.fillRect(t.x - (nyanTrail.length - i) * 2, t.y - 12 + c * 5, 14, 5);
+        }
+    }
+    ctx.globalAlpha = 1;
+
+    // Pop-tart body
+    ctx.fillStyle = '#FFAACC';
+    ctx.beginPath();
+    ctx.roundRect(nx - 20, ny - 16, 40, 32, 4);
+    ctx.fill();
+    // Sprinkles
+    ctx.fillStyle = '#FF4488';
+    ctx.fillRect(nx - 12, ny - 8, 3, 3);
+    ctx.fillRect(nx + 2, ny - 4, 3, 3);
+    ctx.fillRect(nx - 8, ny + 4, 3, 3);
+    ctx.fillRect(nx + 8, ny - 10, 3, 3);
+    ctx.fillRect(nx + 12, ny + 6, 3, 3);
+    ctx.fillStyle = '#44AAFF';
+    ctx.fillRect(nx - 4, ny - 10, 3, 3);
+    ctx.fillRect(nx + 6, ny + 2, 3, 3);
+    ctx.fillRect(nx - 14, ny + 2, 3, 3);
+    ctx.fillStyle = '#FFFF44';
+    ctx.fillRect(nx + 14, ny - 4, 3, 3);
+    ctx.fillRect(nx - 6, ny + 8, 3, 3);
+
+    // Cat head
+    ctx.fillStyle = '#888';
+    ctx.beginPath();
+    ctx.roundRect(nx + 14, ny - 12, 20, 20, 4);
+    ctx.fill();
+    // Cat ears
+    ctx.beginPath();
+    ctx.moveTo(nx + 16, ny - 12);
+    ctx.lineTo(nx + 14, ny - 22);
+    ctx.lineTo(nx + 24, ny - 12);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(nx + 26, ny - 12);
+    ctx.lineTo(nx + 36, ny - 22);
+    ctx.lineTo(nx + 34, ny - 12);
+    ctx.fill();
+    // Inner ears
+    ctx.fillStyle = '#FFAACC';
+    ctx.beginPath();
+    ctx.moveTo(nx + 18, ny - 12);
+    ctx.lineTo(nx + 17, ny - 18);
+    ctx.lineTo(nx + 22, ny - 12);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(nx + 28, ny - 12);
+    ctx.lineTo(nx + 33, ny - 18);
+    ctx.lineTo(nx + 32, ny - 12);
+    ctx.fill();
+    // Eyes
+    ctx.fillStyle = '#222';
+    ctx.beginPath();
+    ctx.arc(nx + 20, ny - 4, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(nx + 30, ny - 4, 2, 0, Math.PI * 2);
+    ctx.fill();
+    // Blush
+    ctx.fillStyle = 'rgba(255,100,150,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(nx + 17, ny + 1, 3, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(nx + 33, ny + 1, 3, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Mouth
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(nx + 23, ny + 2);
+    ctx.lineTo(nx + 25, ny + 4);
+    ctx.lineTo(nx + 27, ny + 2);
+    ctx.stroke();
+
+    // Cat feet (bouncing)
+    const bounce = Math.sin(Date.now() * 0.01) * 3;
+    ctx.fillStyle = '#888';
+    ctx.fillRect(nx - 14, ny + 14 + bounce, 6, 6);
+    ctx.fillRect(nx - 4, ny + 14 - bounce, 6, 6);
+    ctx.fillRect(nx + 6, ny + 14 + bounce, 6, 6);
+    ctx.fillRect(nx + 16, ny + 14 - bounce, 6, 6);
+
+    // Cat tail
+    ctx.strokeStyle = '#888';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(nx - 20, ny);
+    ctx.quadraticCurveTo(nx - 32, ny - 10 + bounce * 2, nx - 28, ny - 18);
+    ctx.stroke();
+
+    // Sparkle trail
+    if (Math.random() < 0.3) {
+        splats.push({
+            x: nx - 20 - Math.random() * 40,
+            y: ny + (Math.random() - 0.5) * 40,
+            timer: 15,
+            color: rainbowColors[Math.floor(Math.random() * 6)]
+        });
+    }
+}
+
+function updateNyanCat() {
+    if (!nyanCat) return;
+    nyanCat.x += nyanCat.speed;
+
+    // Destroy crocs in path
+    for (let ci = crocs.length - 1; ci >= 0; ci--) {
+        const c = crocs[ci];
+        if (Math.abs(nyanCat.x - c.x) < 40 && Math.abs(nyanCat.y - c.y) < 30) {
+            score += c.points;
+            splats.push({ x: c.x, y: c.y, timer: 25, color: '#FFAACC' });
+            crocs.splice(ci, 1);
+        }
+    }
+
+    if (nyanCat.x > canvas.width + 100) {
+        nyanCat = null;
+        nyanTrail = [];
+    }
+}
+
+// Check if we should trigger nyan cat
+function checkNyanTrigger() {
+    if (score >= lastNyanScore + NYAN_THRESHOLD && !nyanCat) {
+        lastNyanScore = Math.floor(score / NYAN_THRESHOLD) * NYAN_THRESHOLD;
+        triggerNyanCat();
+    }
+}
+
+// ==================== UI / HUD ====================
+function drawHUD() {
+    // Score
+    ctx.fillStyle = '#FFE135';
+    ctx.font = 'bold 22px Segoe UI, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`Score: ${score}`, 16, 32);
+    // Wave
+    ctx.fillStyle = '#4CAF50';
+    ctx.textAlign = 'center';
+    ctx.fillText(`Wave ${wave}`, canvas.width / 2, 32);
+    // Lives
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#e94560';
+    ctx.fillText('Lives: ', canvas.width - 80, 32);
+    for (let i = 0; i < lives; i++) {
+        ctx.fillText('\u2665', canvas.width - 60 + i * 24, 32);
+    }
+    // Nyan progress bar
+    const progress = (score % NYAN_THRESHOLD) / NYAN_THRESHOLD;
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(16, 44, 120, 8);
+    const rainbowGrad = ctx.createLinearGradient(16, 0, 136, 0);
+    rainbowGrad.addColorStop(0, '#FF0000');
+    rainbowGrad.addColorStop(0.2, '#FF8800');
+    rainbowGrad.addColorStop(0.4, '#FFFF00');
+    rainbowGrad.addColorStop(0.6, '#00FF00');
+    rainbowGrad.addColorStop(0.8, '#0088FF');
+    rainbowGrad.addColorStop(1, '#8800FF');
+    ctx.fillStyle = rainbowGrad;
+    ctx.fillRect(16, 44, 120 * progress, 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.font = '9px Segoe UI, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('NYAN', 140, 52);
+
+    // Wizard status bar at bottom
+    if (wizardLevel >= 1) {
+        const barY = canvas.height - 28;
+        // Semi-transparent background
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+        ctx.fillRect(0, barY, canvas.width, 28);
+        ctx.fillStyle = 'rgba(91, 44, 142, 0.3)';
+        ctx.fillRect(0, barY, canvas.width, 28);
+        // Top border glow
+        ctx.strokeStyle = 'rgba(155, 89, 182, 0.6)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, barY);
+        ctx.lineTo(canvas.width, barY);
+        ctx.stroke();
+
+        // Rank title on left
+        const rank = wizardRanks[Math.min(wizardLevel, 6)];
+        ctx.fillStyle = '#DDA0FF';
+        ctx.font = 'bold 14px Segoe UI, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('\u2728 ' + rank.title, 12, barY + 18);
+
+        // Power icons on right
+        const powerIcons = ['\u{1F9E2}', '\u{1FA84}', '\u2728', '\u{1F9E5}', '\u{1F4AB}', '\u{1F4A0}'];
+        const powerLabels = ['Hat', 'Staff', 'Dust', 'Robe', 'Aura', 'Orbs'];
+        ctx.textAlign = 'right';
+        let iconX = canvas.width - 12;
+        for (let i = Math.min(wizardLevel, 6) - 1; i >= 0; i--) {
+            // Active power - bright
+            ctx.fillStyle = '#FFD700';
+            ctx.font = '11px Segoe UI, sans-serif';
+            ctx.fillText(powerLabels[i], iconX, barY + 18);
+            iconX -= ctx.measureText(powerLabels[i]).width + 4;
+            ctx.fillStyle = '#9B59B6';
+            ctx.fillText('\u2022', iconX, barY + 18);
+            iconX -= 12;
+        }
+    }
+}
+
+function drawStars() {
+    if (!drawStars.stars) {
+        drawStars.stars = [];
+        for (let i = 0; i < 80; i++) {
+            drawStars.stars.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: Math.random() * 2 + 0.5,
+                speed: Math.random() * 0.3 + 0.1,
+                twinkle: Math.random() * Math.PI * 2
+            });
+        }
+    }
+    for (const s of drawStars.stars) {
+        s.twinkle += 0.02;
+        const alpha = 0.4 + Math.sin(s.twinkle) * 0.3;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+        ctx.fill();
+        s.y += s.speed;
+        if (s.y > canvas.height) { s.y = 0; s.x = Math.random() * canvas.width; }
+    }
+    ctx.globalAlpha = 1;
+}
+
+// ==================== SCREENS ====================
+function drawMenu() {
+    drawStars();
+    // Title
+    ctx.fillStyle = '#FFE135';
+    ctx.font = 'bold 60px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('NYANA SPLIT', canvas.width / 2, 170);
+    // Tagline
+    ctx.fillStyle = '#FFAACC';
+    ctx.font = 'italic 20px Segoe UI, sans-serif';
+    ctx.fillText('Split the crocs. Unleash the cat.', canvas.width / 2, 205);
+    // Subtitle
+    ctx.fillStyle = '#4CAF50';
+    ctx.font = '18px Segoe UI, sans-serif';
+    ctx.fillText('Monkeys vs Crocodiles in Space!', canvas.width / 2, 235);
+    // Draw a preview monkey
+    const prevMonkey = { x: canvas.width / 2 - 60, y: 320 };
+    drawMonkey(prevMonkey);
+    // Draw a preview croc
+    const prevCroc = {
+        x: canvas.width / 2 + 60, y: 310, type: 'green', hp: 1,
+        color: '#4CAF50', eyeColor: '#fff', mouthOpen: true, mouthTimer: 99, hit: false, hitTimer: 0
+    };
+    drawCroc(prevCroc);
+    // VS text
+    ctx.fillStyle = '#e94560';
+    ctx.font = 'bold 28px Segoe UI, sans-serif';
+    ctx.fillText('VS', canvas.width / 2, 320);
+    // Controls
+    ctx.fillStyle = '#aaa';
+    ctx.font = '16px Segoe UI, sans-serif';
+    ctx.fillText('\u2190 \u2192  or  A D  to move', canvas.width / 2, 420);
+    ctx.fillText('SPACE or \u2191 to throw bananas', canvas.width / 2, 448);
+    // Start prompt
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 24px Segoe UI, sans-serif';
+    const blink = Math.sin(Date.now() * 0.004) > 0;
+    if (blink) ctx.fillText('Press ENTER to Start!', canvas.width / 2, 520);
+}
+
+function drawWaveIntro() {
+    drawStars();
+    ctx.textAlign = 'center';
+
+    // Wizard level-up announcement (shows when entering wave 2+)
+    if (wizardLevel >= 1) {
+        const rank = wizardRanks[Math.min(wizardLevel, 6)];
+        // Glow effect
+        ctx.fillStyle = 'rgba(91, 44, 142, 0.15)';
+        ctx.beginPath();
+        ctx.arc(canvas.width / 2, 180, 60 + Math.sin(Date.now() * 0.003) * 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#DDA0FF';
+        ctx.font = 'bold 20px Segoe UI, sans-serif';
+        ctx.fillText('\u2728 Wizard Level Up! \u2728', canvas.width / 2, 160);
+        ctx.fillStyle = '#FFD700';
+        ctx.font = 'bold 24px Segoe UI, sans-serif';
+        ctx.fillText(rank.title, canvas.width / 2, 190);
+        if (rank.power) {
+            ctx.fillStyle = '#9B59B6';
+            ctx.font = 'italic 16px Segoe UI, sans-serif';
+            ctx.fillText(rank.power + ' acquired!', canvas.width / 2, 215);
+        }
+    }
+
+    ctx.fillStyle = '#FFE135';
+    ctx.font = 'bold 48px Segoe UI, sans-serif';
+    ctx.fillText(`Wave ${wave}`, canvas.width / 2, 290);
+    // Show croc types in this wave
+    let desc = '';
+    if (wave <= 2) desc = 'Green Crocs incoming!';
+    else if (wave <= 4) desc = 'Orange Crocs join the fight!';
+    else if (wave <= 6) desc = 'Armored Crocs appear!';
+    else desc = 'Gold Crocs! Watch out!';
+    ctx.fillStyle = '#aaa';
+    ctx.font = '22px Segoe UI, sans-serif';
+    ctx.fillText(desc, canvas.width / 2, 340);
+    ctx.fillText('Get ready...', canvas.width / 2, 390);
+}
+
+function drawGameOver() {
+    drawStars();
+    // Game title at top
+    ctx.fillStyle = '#FFE135';
+    ctx.font = 'bold 36px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('NYANA SPLIT', canvas.width / 2, 140);
+    ctx.fillStyle = '#FFAACC';
+    ctx.font = 'italic 14px Segoe UI, sans-serif';
+    ctx.fillText('Split the crocs. Unleash the cat.', canvas.width / 2, 162);
+    // Game over
+    ctx.fillStyle = '#e94560';
+    ctx.font = 'bold 52px Segoe UI, sans-serif';
+    ctx.fillText('GAME OVER', canvas.width / 2, 240);
+    ctx.fillStyle = '#FFE135';
+    ctx.font = '28px Segoe UI, sans-serif';
+    ctx.fillText(`Final Score: ${score}`, canvas.width / 2, 300);
+    ctx.fillStyle = '#aaa';
+    ctx.fillText(`You reached Wave ${wave}`, canvas.width / 2, 340);
+    // Wizard rank achieved
+    if (wizardLevel >= 1) {
+        const rank = wizardRanks[Math.min(wizardLevel, 6)];
+        ctx.fillStyle = '#DDA0FF';
+        ctx.font = '22px Segoe UI, sans-serif';
+        ctx.fillText(`\u2728 Wizard Rank: ${rank.title} \u2728`, canvas.width / 2, 380);
+    }
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px Segoe UI, sans-serif';
+    const blink = Math.sin(Date.now() * 0.004) > 0;
+    if (blink) ctx.fillText('Press ENTER to Play Again', canvas.width / 2, 450);
+}
+
+// ==================== GAME FLOW ====================
+function startGame() {
+    state = GameState.WAVE_INTRO;
+    score = 0;
+    lives = 3;
+    wave = 1;
+    lastNyanScore = 0;
+    nyanCat = null;
+    nyanTrail = [];
+    wizardLevel = 0;
+    monkey.x = canvas.width / 2;
+    bananas = [];
+    crocSnaps = [];
+    splats = [];
+    spawnWave(wave);
+    waveIntroTimer = 90;
+}
+
+function resetGame() {
+    startGame();
+}
+
+function nextWave() {
+    wizardLevel = Math.min(wizardLevel + 1, 6);
+    wave++;
+    state = GameState.WAVE_INTRO;
+    waveIntroTimer = 120; // longer to show wizard level-up
+    bananas = [];
+    crocSnaps = [];
+    spawnWave(wave);
+}
+
+// ==================== BACKGROUND ====================
+function drawBackground() {
+    // Gradient space background
+    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    grad.addColorStop(0, '#0B0B2B');
+    grad.addColorStop(0.5, '#1a1a3e');
+    grad.addColorStop(1, '#0d2137');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawStars();
+}
+
+// ==================== MAIN LOOP ====================
+function gameLoop() {
+    // Clear
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    switch (state) {
+        case GameState.MENU:
+            drawBackground();
+            drawMenu();
+            break;
+
+        case GameState.WAVE_INTRO:
+            drawBackground();
+            drawWaveIntro();
+            waveIntroTimer--;
+            if (waveIntroTimer <= 0) state = GameState.PLAYING;
+            break;
+
+        case GameState.PLAYING:
+            drawBackground();
+            updateMonkey();
+            updateBananas();
+            updateCrocs();
+            updateSnaps();
+            checkCollisions();
+            checkNyanTrigger();
+            updateNyanCat();
+
+            drawMonkey(monkey);
+            drawWizardEffects(monkey);
+            for (const b of bananas) drawBanana(b);
+            for (const c of crocs) drawCroc(c);
+            for (const s of crocSnaps) drawSnap(s);
+            drawNyanCat();
+            drawSplats();
+            drawHUD();
+
+            // Check wave clear
+            if (crocs.length === 0 && !nyanCat) {
+                nextWave();
+            }
+            break;
+
+        case GameState.GAME_OVER:
+            drawBackground();
+            drawGameOver();
+            break;
+    }
+
+    requestAnimationFrame(gameLoop);
+}
+
+// Polyfill for roundRect if needed
+if (!ctx.roundRect) {
+    CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, radii) {
+        if (typeof radii === 'number') radii = [radii, radii, radii, radii];
+        if (!Array.isArray(radii)) radii = [0, 0, 0, 0];
+        while (radii.length < 4) radii.push(0);
+        const [tl, tr, br, bl] = radii;
+        this.moveTo(x + tl, y);
+        this.lineTo(x + w - tr, y);
+        this.quadraticCurveTo(x + w, y, x + w, y + tr);
+        this.lineTo(x + w, y + h - br);
+        this.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+        this.lineTo(x + bl, y + h);
+        this.quadraticCurveTo(x, y + h, x, y + h - bl);
+        this.lineTo(x, y + tl);
+        this.quadraticCurveTo(x, y, x + tl, y);
+        this.closePath();
+        return this;
+    };
+}
+
+// Start the game loop
+gameLoop();
+</script>
+</body>
+</html>
