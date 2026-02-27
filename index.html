@@ -19,6 +19,12 @@
             border: 3px solid #e94560;
             border-radius: 8px;
             box-shadow: 0 0 30px rgba(233, 69, 96, 0.3);
+            max-width: 100vw;
+            height: auto;
+            touch-action: none;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
         }
     </style>
 </head>
@@ -58,6 +64,110 @@ window.addEventListener('keydown', e => {
     if (state === GameState.GAME_OVER && e.key === 'Enter') resetGame();
 });
 window.addEventListener('keyup', e => { keys[e.key] = false; });
+
+// ==================== TOUCH INPUT ====================
+let isTouchDevice = false;
+let touchLeft = false, touchRight = false, touchShoot = false;
+
+// Touch button hitboxes (in canvas coordinates)
+const touchBtns = {
+    left:  { x: 20,  y: 510, w: 80, h: 55 },
+    right: { x: 110, y: 510, w: 80, h: 55 },
+    fire:  { x: 620, y: 510, w: 160, h: 55 }
+};
+
+function getTouchPos(touch) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+        x: (touch.clientX - rect.left) * (canvas.width / rect.width),
+        y: (touch.clientY - rect.top) * (canvas.height / rect.height)
+    };
+}
+
+function hitTest(pos, btn) {
+    return pos.x >= btn.x && pos.x <= btn.x + btn.w &&
+           pos.y >= btn.y && pos.y <= btn.y + btn.h;
+}
+
+function processTouches(e) {
+    e.preventDefault();
+    isTouchDevice = true;
+    touchLeft = false;
+    touchRight = false;
+    touchShoot = false;
+    for (let i = 0; i < e.touches.length; i++) {
+        const pos = getTouchPos(e.touches[i]);
+        if (state === GameState.PLAYING) {
+            if (hitTest(pos, touchBtns.left)) touchLeft = true;
+            if (hitTest(pos, touchBtns.right)) touchRight = true;
+            if (hitTest(pos, touchBtns.fire)) touchShoot = true;
+        }
+    }
+}
+
+canvas.addEventListener('touchstart', e => {
+    e.preventDefault();
+    isTouchDevice = true;
+    if (state === GameState.MENU) { startGame(); return; }
+    if (state === GameState.GAME_OVER) { resetGame(); return; }
+    processTouches(e);
+}, { passive: false });
+
+canvas.addEventListener('touchmove', processTouches, { passive: false });
+
+canvas.addEventListener('touchend', e => {
+    e.preventDefault();
+    processTouches(e);
+}, { passive: false });
+
+canvas.addEventListener('touchcancel', e => {
+    e.preventDefault();
+    touchLeft = false;
+    touchRight = false;
+    touchShoot = false;
+}, { passive: false });
+
+function drawTouchControls() {
+    if (!isTouchDevice) return;
+    ctx.globalAlpha = 0.35;
+
+    // Left button
+    ctx.fillStyle = touchLeft ? '#9B59B6' : '#555';
+    ctx.beginPath();
+    ctx.roundRect(touchBtns.left.x, touchBtns.left.y, touchBtns.left.w, touchBtns.left.h, 10);
+    ctx.fill();
+    ctx.globalAlpha = touchLeft ? 0.9 : 0.6;
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('\u25C0', touchBtns.left.x + touchBtns.left.w / 2, touchBtns.left.y + 37);
+
+    // Right button
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = touchRight ? '#9B59B6' : '#555';
+    ctx.beginPath();
+    ctx.roundRect(touchBtns.right.x, touchBtns.right.y, touchBtns.right.w, touchBtns.right.h, 10);
+    ctx.fill();
+    ctx.globalAlpha = touchRight ? 0.9 : 0.6;
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('\u25B6', touchBtns.right.x + touchBtns.right.w / 2, touchBtns.right.y + 37);
+
+    // Fire button
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = touchShoot ? '#FFE135' : '#555';
+    ctx.beginPath();
+    ctx.roundRect(touchBtns.fire.x, touchBtns.fire.y, touchBtns.fire.w, touchBtns.fire.h, 10);
+    ctx.fill();
+    ctx.globalAlpha = touchShoot ? 0.9 : 0.6;
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('\uD83C\uDF4C FIRE', touchBtns.fire.x + touchBtns.fire.w / 2, touchBtns.fire.y + 37);
+
+    ctx.globalAlpha = 1;
+}
 
 // ==================== PLAYER (MONKEY) ====================
 const monkey = {
@@ -279,11 +389,11 @@ function drawWizardEffects(m) {
 }
 
 function updateMonkey() {
-    if (keys['ArrowLeft'] || keys['a']) monkey.x -= monkey.speed;
-    if (keys['ArrowRight'] || keys['d']) monkey.x += monkey.speed;
+    if (keys['ArrowLeft'] || keys['a'] || touchLeft) monkey.x -= monkey.speed;
+    if (keys['ArrowRight'] || keys['d'] || touchRight) monkey.x += monkey.speed;
     monkey.x = Math.max(25, Math.min(canvas.width - 25, monkey.x));
     if (monkey.shootCooldown > 0) monkey.shootCooldown--;
-    if ((keys[' '] || keys['ArrowUp']) && monkey.shootCooldown <= 0) {
+    if ((keys[' '] || keys['ArrowUp'] || touchShoot) && monkey.shootCooldown <= 0) {
         bananas.push({ x: monkey.x, y: monkey.y - 30, vy: -8, rotation: 0 });
         monkey.shootCooldown = 15;
     }
@@ -940,13 +1050,16 @@ function drawMenu() {
     // Controls
     ctx.fillStyle = '#aaa';
     ctx.font = '16px Segoe UI, sans-serif';
-    ctx.fillText('\u2190 \u2192  or  A D  to move', canvas.width / 2, 420);
-    ctx.fillText('SPACE or \u2191 to throw bananas', canvas.width / 2, 448);
+    ctx.fillText('\u2190 \u2192  or  A D  to move', canvas.width / 2, 410);
+    ctx.fillText('SPACE or \u2191 to throw bananas', canvas.width / 2, 435);
+    ctx.fillStyle = '#888';
+    ctx.font = '14px Segoe UI, sans-serif';
+    ctx.fillText('Touch screens: on-screen buttons', canvas.width / 2, 462);
     // Start prompt
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 24px Segoe UI, sans-serif';
     const blink = Math.sin(Date.now() * 0.004) > 0;
-    if (blink) ctx.fillText('Press ENTER to Start!', canvas.width / 2, 520);
+    if (blink) ctx.fillText('Press ENTER or Tap to Start!', canvas.width / 2, 520);
 }
 
 function drawWaveIntro() {
@@ -1019,7 +1132,7 @@ function drawGameOver() {
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 22px Segoe UI, sans-serif';
     const blink = Math.sin(Date.now() * 0.004) > 0;
-    if (blink) ctx.fillText('Press ENTER to Play Again', canvas.width / 2, 450);
+    if (blink) ctx.fillText('Press ENTER or Tap to Play Again', canvas.width / 2, 450);
 }
 
 // ==================== GAME FLOW ====================
@@ -1102,6 +1215,7 @@ function gameLoop() {
             drawNyanCat();
             drawSplats();
             drawHUD();
+            drawTouchControls();
 
             // Check wave clear
             if (crocs.length === 0 && !nyanCat) {
